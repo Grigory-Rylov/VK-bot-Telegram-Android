@@ -53,6 +53,7 @@ import androidx.core.view.inputmethod.InputContentInfoCompat;
 
 import org.json.JSONObject;
 import org.telegram.messenger.audioinfo.AudioInfo;
+import org.telegram.messenger.vk.VkBridge;
 import org.telegram.messenger.support.SparseLongArray;
 import org.telegram.messenger.utils.EphemeralMessagesHelper;
 import org.telegram.messenger.utils.tlutils.AmountUtils;
@@ -4504,6 +4505,39 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
         }
         if (message == null && caption == null && richMessage == null) {
             caption = "";
+        }
+        if (VkBridge.isEnabled() && retryMessageObject != null && retryMessageObject.messageOwner != null
+                && sendMessageChatArguments.welcomeMessageChatId == 0) {
+            if (VkBridge.retryMessage(currentAccount, peer, retryMessageObject)) {
+                return;
+            }
+        }
+        if (VkBridge.isEnabled() && photo == null && document == null && location == null && game == null
+                && poll == null && todo == null && invoice == null && webPage == null && mediaWebPage == null
+                && richMessage == null && videoEditedInfo == null && path == null
+                && sendMessageChatArguments.welcomeMessageChatId == 0) {
+            String text = message != null ? message : caption;
+            if (text != null && !text.isEmpty() && VkBridge.sendTextMessage(currentAccount, peer, text)) {
+                return;
+            }
+        }
+        if (VkBridge.isEnabled() && (photo != null || document != null) && path != null
+                && sendMessageChatArguments.welcomeMessageChatId == 0) {
+            String text = message != null ? message : caption;
+            String mimeType = document != null ? document.mime_type : null;
+            boolean voice = false;
+            if (document != null && document.attributes != null) {
+                for (TLRPC.DocumentAttribute attribute : document.attributes) {
+                    if (attribute instanceof TLRPC.TL_documentAttributeAudio
+                            && ((TLRPC.TL_documentAttributeAudio) attribute).voice) {
+                        voice = true;
+                        break;
+                    }
+                }
+            }
+            if (VkBridge.sendMediaMessage(currentAccount, peer, path, text, document != null, mimeType, null, voice, document, photo)) {
+                return;
+            }
         }
 
         long _payStars = getMessagesController().getSendPaidMessagesStars(peer);
@@ -10247,6 +10281,13 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
 
     @UiThread
     public static void prepareSendingPhoto(AccountInstance accountInstance, String imageFilePath, String thumbFilePath, Uri imageUri, long dialogId, MessageObject replyToMsg, MessageObject replyToTopMsg, TL_stories.StoryItem storyItem, ChatActivity.ReplyQuote quote, ArrayList<TLRPC.MessageEntity> entities, ArrayList<TLRPC.InputDocument> stickers, InputContentInfoCompat inputContent, int ttl, MessageObject editingMessageObject, VideoEditedInfo videoEditedInfo, boolean notify, int scheduleDate, int scheduleRepeatPeriod, int mode, boolean forceDocument, CharSequence caption, SendMessageChatArguments sendMessageChatArguments, long effectId, long payStars, long monoForumPeerId, MessageSuggestionParams suggestionParams) {
+        if (VkBridge.isEnabled() && imageFilePath != null && dialogId != 0
+                && editingMessageObject == null && storyItem == null) {
+            String text = caption != null ? caption.toString() : null;
+            if (VkBridge.sendMediaMessage(UserConfig.selectedAccount, dialogId, imageFilePath, text, forceDocument, null, null)) {
+                return;
+            }
+        }
         SendingMediaInfo info = new SendingMediaInfo();
         info.path = imageFilePath;
         info.thumbPath = thumbFilePath;
@@ -10910,6 +10951,29 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
     public static void prepareSendingMedia(AccountInstance accountInstance, ArrayList<SendingMediaInfo> media, long dialogId, MessageObject replyToMsg, MessageObject replyToTopMsg, TL_stories.StoryItem storyItem, ChatActivity.ReplyQuote quote, boolean forceDocument, boolean groupMedia, MessageObject editingMessageObject, TLRPC.TL_inputPollAnswer pollToAddOptionMessageObject, boolean notify, int scheduleDate, int scheduleRepeatPeriod, int mode, boolean updateStikcersOrder, InputContentInfoCompat inputContent, SendMessageChatArguments sendMessageChatArguments, long effectId, boolean invertMedia, long payStars, long monoForumPeerId, MessageSuggestionParams suggestionParams, PollSendParams pollSendParams, boolean forcedPollDoNotSendFinal) {
         if (media.isEmpty()) {
             return;
+        }
+        if (VkBridge.isEnabled() && dialogId != 0 && editingMessageObject == null && storyItem == null) {
+            boolean supported = true;
+            for (SendingMediaInfo info : media) {
+                String path = info != null ? (info.path != null ? info.path : info.imagePath) : null;
+                if (info == null || info.isVideo || info.videoEditedInfo != null || path == null) {
+                    supported = false;
+                    break;
+                }
+            }
+            if (supported) {
+                boolean sentAll = true;
+                for (SendingMediaInfo info : media) {
+                    String path = info.path != null ? info.path : info.imagePath;
+                    if (!VkBridge.sendMediaMessage(UserConfig.selectedAccount, dialogId, path, info.caption, forceDocument, null, null)) {
+                        sentAll = false;
+                        break;
+                    }
+                }
+                if (sentAll) {
+                    return;
+                }
+            }
         }
         for (int a = 0, N = media.size(); a < N; a++) {
             if (media.get(a).ttl > 0) {

@@ -9,6 +9,7 @@
 package org.telegram.messenger;
 
 import org.telegram.messenger.simbinding.SimBindController;
+import org.telegram.messenger.vk.VkBridge;
 import static org.telegram.messenger.AndroidUtilities.dp;
 import static org.telegram.messenger.LocaleController.getString;
 import static org.telegram.messenger.NotificationsController.TYPE_CHANNEL;
@@ -691,7 +692,7 @@ public class MessagesController extends BaseController implements NotificationCe
             return;
         }
         if (!premium) {
-            if (!dialogFilters.get(0).isDefault()) {
+            if (!VkBridge.isEnabled() && !dialogFilters.get(0).isDefault()) {
                 for (int i = 1; i < dialogFilters.size(); i++) {
                     if (dialogFilters.get(i).isDefault()) {
                         DialogFilter defaultFilter = dialogFilters.remove(i);
@@ -2268,6 +2269,11 @@ public class MessagesController extends BaseController implements NotificationCe
         if (loadingSuggestedFilters) {
             return;
         }
+        if (VkBridge.isEnabled()) {
+            suggestedFilters.clear();
+            getNotificationCenter().postNotificationName(NotificationCenter.suggestedFiltersLoaded);
+            return;
+        }
         loadingSuggestedFilters = true;
 
         TLRPC.TL_messages_getSuggestedDialogFilters req = new TLRPC.TL_messages_getSuggestedDialogFilters();
@@ -2288,6 +2294,17 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     public void loadRemoteFilters(boolean force, Utilities.Callback<Boolean> whenDone) {
+        if (VkBridge.isEnabled()) {
+            loadingRemoteFilters = false;
+            dialogFiltersLoaded = true;
+            getUserConfig().filtersLoaded = true;
+            getUserConfig().saveConfig(false);
+            getNotificationCenter().postNotificationName(NotificationCenter.filterSettingsUpdated);
+            if (whenDone != null) {
+                AndroidUtilities.runOnUIThread(() -> whenDone.run(true));
+            }
+            return;
+        }
         if (whenDone != null) {
             onLoadedRemoteFilters = whenDone;
         }
@@ -9669,6 +9686,12 @@ public class MessagesController extends BaseController implements NotificationCe
         if (BuildVars.LOGS_ENABLED) {
             FileLog.d("load messages in chat " + dialogId + " topic_id " + threadMessageId + " count " + count + " max_id " + max_id + " cache " + fromCache + " mindate = " + minDate + " guid " + classGuid + " load_type " + load_type + " last_message_id " + last_message_id + " mode " + mode + " index " + loadIndex + " firstUnread " + first_unread + " unread_count " + unread_count + " last_date " + last_date + " queryFromServer " + queryFromServer + " isTopic " + isTopic);
         }
+        if (VkBridge.isEnabled()) {
+            VkBridge.loadMessages(dialogId, mergeDialogId, count, max_id, offset_date, classGuid, load_type,
+                    last_message_id, mode, threadMessageId, loadIndex, first_unread, unread_count, last_date,
+                    queryFromServer, mentionsCount, processMessages, isTopic);
+            return;
+        }
         if (BuildVars.LOGS_ENABLED && loaderLogger == null && mode == 0) {
             loaderLogger = new Timer("MessageLoaderLogger dialogId=" + dialogId + " index=" + loadIndex + " count=" + count);
         }
@@ -10623,6 +10646,10 @@ public class MessagesController extends BaseController implements NotificationCe
             return;
         }
         loadingDialogs.put(folderId, true);
+        if (VkBridge.isEnabled()) {
+            VkBridge.loadDialogs(folderId, count);
+            return;
+        }
         getNotificationCenter().postNotificationName(NotificationCenter.dialogsNeedReload);
         if (BuildVars.LOGS_ENABLED) {
             FileLog.d("folderId = " + folderId + " load cacheOffset = " + offset + " count = " + count + " cache = " + fromCache);

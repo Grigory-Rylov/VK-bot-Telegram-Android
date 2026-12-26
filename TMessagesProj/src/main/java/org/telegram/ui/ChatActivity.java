@@ -209,6 +209,8 @@ import org.telegram.messenger.utils.ViewOutlineProviderImpl;
 import org.telegram.messenger.utils.tlutils.TLKeyboardHelper;
 import org.telegram.messenger.utils.tlutils.TlUtils;
 import org.telegram.messenger.voip.VoIPService;
+import org.telegram.messenger.vk.VkBridge;
+import org.telegram.messenger.vk.VkConfig;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
@@ -1732,6 +1734,7 @@ public class ChatActivity extends BaseFragment implements
 
     private final static int chat_menu_topic_create = 73;
     private final static int chat_menu_topics_panel = 75;
+    private final static int open_paired_chat = 76;
 
     private final static int id_chat_compose_panel = 1000;
 
@@ -3881,6 +3884,15 @@ public class ChatActivity extends BaseFragment implements
                 } else if (id == open_direct) {
                     if (currentChat == null) return;
                     presentFragment(ChatActivity.of(-currentChat.linked_monoforum_id));
+                } else if (id == open_paired_chat) {
+                    long reasoningDialogId = VkBridge.reasoningDialogIdFor(dialog_id);
+                    if (reasoningDialogId == 0) return;
+                    BaseFragment previous = getFragmentForAlert(0);
+                    if (previous instanceof ChatActivity && ((ChatActivity) previous).getDialogId() == reasoningDialogId) {
+                        finishFragment();
+                    } else {
+                        presentFragment(ChatActivity.of(reasoningDialogId));
+                    }
                 } else if (id == charge_fee ) {
                     long user_id = dialog_id;
                     long parent_id = 0;
@@ -4385,6 +4397,12 @@ public class ChatActivity extends BaseFragment implements
             });
             otherIcon.addView(headerItem.getIconView());
             headerItem.setContentDescription(LocaleController.getString(R.string.AccDescrMoreOptions));
+
+            if (chatMode == 0 && VkConfig.isEnabled()) {
+                if (VkBridge.reasoningDialogIdFor(dialog_id) != 0) {
+                    headerItem.lazilyAddSubItem(open_paired_chat, R.drawable.msg_discussion, LocaleController.getString(R.string.OpenReasoningChat));
+                }
+            }
 
             if (currentUser != null && currentUser.self && chatMode != MODE_SAVED) {
                 savedChatsItem = headerItem.lazilyAddSubItem(view_as_topics, R.drawable.msg_topics, LocaleController.getString(R.string.SavedViewAsChats));

@@ -156,6 +156,8 @@ android {
     }
 
     defaultConfig {
+        def vkAccountsValue = getProps("vk.accounts")
+        buildConfigField "String", "VK_ACCOUNTS", "\"" + vkAccountsValue.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
         minSdk 23
 
         vectorDrawables.generatedDensities = ['mdpi', 'hdpi', 'xhdpi', 'xxhdpi']
