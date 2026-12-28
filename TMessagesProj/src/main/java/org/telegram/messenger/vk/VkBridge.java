@@ -156,6 +156,8 @@ public final class VkBridge {
     private static final long VK_MEDIA_VOLUME_ID = 0x564B4D44L;
     private static final AtomicInteger vkMediaLocalId = new AtomicInteger(1);
     private static final Map<Integer, String> vkMediaUrls = new ConcurrentHashMap<>();
+    private static final Map<Integer, String> vkPhotoUrlsByMessageId = new ConcurrentHashMap<>();
+    private static final Set<Integer> pendingPhotoLookups = ConcurrentHashMap.newKeySet();
     private static TLRPC.TL_user currentUser;
     private static final Set<Long> sentMessageIds = Collections.synchronizedSet(new HashSet<>());
     private static final Set<LocalEcho> activeEchoes = Collections.synchronizedSet(new HashSet<>());
@@ -209,9 +211,69 @@ public final class VkBridge {
         return avatarUrls.get(userId);
     }
 
+    public static boolean isVkMediaLocation(TLRPC.FileLocation location) {
+        return location != null && location.volume_id == VK_MEDIA_VOLUME_ID;
+    }
+
     public static String mediaUrlForLocation(TLRPC.FileLocation location) {
         if (location == null || location.volume_id != VK_MEDIA_VOLUME_ID) return null;
+        String url = vkUrlFromReference(location.file_reference);
+        if (url != null) return url;
         return vkMediaUrls.get(location.local_id);
+    }
+
+    public static String mediaUrlForPhoto(TLRPC.PhotoSize size, TLRPC.Photo photo) {
+        if (photo != null) {
+            String url = vkUrlFromReference(photo.file_reference);
+            if (url != null) return url;
+        }
+        if (size != null && size.location != null && size.location.volume_id == VK_MEDIA_VOLUME_ID) {
+            String url = vkUrlFromReference(size.location.file_reference);
+            if (url != null) return url;
+            url = vkMediaUrls.get(size.location.local_id);
+            if (url != null) return url;
+            if (photo != null && photo.id > 0 && photo.id <= Integer.MAX_VALUE) {
+                int messageId = (int) photo.id;
+                url = vkPhotoUrlsByMessageId.get(messageId);
+                if (url != null) return url;
+                resolvePhotoUrlAsync(messageId);
+            }
+        }
+        return null;
+    }
+
+    private static String vkUrlFromReference(byte[] reference) {
+        if (reference == null || reference.length < 8) return null;
+        String value = new String(reference, StandardCharsets.UTF_8);
+        return value.startsWith("http") ? value : null;
+    }
+
+    private static void resolvePhotoUrlAsync(int messageId) {
+        if (!pendingPhotoLookups.add(messageId)) return;
+        Utilities.globalQueue.postRunnable(() -> {
+            try {
+                VkModels.Message vm = null;
+                for (VkConfig.Account account : VkConfig.accounts()) {
+                    vm = new VkApi(account).getMessageById(messageId);
+                    if (vm != null) break;
+                }
+                if (vm == null || vm.photos.isEmpty()) return;
+                VkModels.Photo vkPhoto = vm.photos.get(0);
+                if (vkPhoto.url == null || vkPhoto.url.isEmpty()) return;
+                vkPhotoUrlsByMessageId.put(messageId, vkPhoto.url);
+                VkChat chat = chatsByDialog.get(dialogIdForPeer(vm.peerId));
+                if (chat == null) return;
+                TLRPC.Message message = buildMessage(chat, vm);
+                if (message != null && message.media instanceof TLRPC.TL_messageMediaPhoto) {
+                    AndroidUtilities.runOnUIThread(() -> NotificationCenter.getInstance(ACCOUNT).postNotificationName(
+                            NotificationCenter.updateMessageMedia, message));
+                }
+            } catch (Exception e) {
+                FileLog.e("VkBridge photo url lookup failed", e);
+            } finally {
+                pendingPhotoLookups.remove(messageId);
+            }
+        });
     }
 
     public static void init() {
@@ -224,6 +286,8 @@ public final class VkBridge {
             chatsByDialog.clear();
             avatarUrls.clear();
             vkMediaUrls.clear();
+            vkPhotoUrlsByMessageId.clear();
+            pendingPhotoLookups.clear();
             builtMessages.clear();
             widgetMessageIds.clear();
             messageWidgetIds.clear();
@@ -337,7 +401,7 @@ public final class VkBridge {
             TLRPC.TL_photo photo = new TLRPC.TL_photo();
             photo.id = vm.id;
             photo.access_hash = 0;
-            photo.file_reference = new byte[0];
+            photo.file_reference = vkPhoto.url.getBytes(StandardCharsets.UTF_8);
             photo.date = (int) vm.date;
             photo.dc_id = 1;
             photo.sizes = new ArrayList<>();
@@ -354,6 +418,7 @@ public final class VkBridge {
             size.location = location;
             photo.sizes.add(size);
             vkMediaUrls.put(location.local_id, vkPhoto.url);
+            vkPhotoUrlsByMessageId.put((int) vm.id, vkPhoto.url);
             TLRPC.TL_messageMediaPhoto media = new TLRPC.TL_messageMediaPhoto();
             media.photo = photo;
             msg.media = media;

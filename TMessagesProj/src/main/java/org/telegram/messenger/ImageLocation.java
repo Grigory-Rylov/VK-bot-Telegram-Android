@@ -133,12 +133,15 @@ public class ImageLocation {
         } else if (photoSize == null || photo == null) {
             return null;
         }
-        String vkUrl = VkBridge.mediaUrlForLocation(photoSize.location);
+        String vkUrl = VkBridge.mediaUrlForPhoto(photoSize, photo);
         if (vkUrl != null) {
             ImageLocation imageLocation = ImageLocation.getForPath(vkUrl);
             imageLocation.photo = photo;
             imageLocation.currentSize = photoSize.size;
             return imageLocation;
+        }
+        if (VkBridge.isVkMediaLocation(photoSize.location)) {
+            return null;
         }
         int dc_id;
         if (photo.dc_id != 0) {

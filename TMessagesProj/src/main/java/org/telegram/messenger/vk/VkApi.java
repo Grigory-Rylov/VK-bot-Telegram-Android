@@ -161,6 +161,17 @@ public final class VkApi {
      * {@code startMessageId} anchors the window at a message (inclusive); {@code offset} moves the
      * start index (positive: older, negative: newer), matching Telegram's add_offset semantics.
      */
+    public VkModels.Message getMessageById(long messageId) {
+        Map<String, String> params = new LinkedHashMap<>();
+        params.put("message_ids", Long.toString(messageId));
+        Object response = call("messages.getById", params, false);
+        if (!(response instanceof JSONObject)) return null;
+        JSONArray items = ((JSONObject) response).optJSONArray("items");
+        if (items == null || items.length() == 0) return null;
+        JSONObject item = items.optJSONObject(0);
+        return item == null ? null : parseMessage(item, 0L);
+    }
+
     public List<VkModels.Message> getHistory(long peerId, int count, long startMessageId, int offset) {
         Map<String, String> params = new LinkedHashMap<>();
         params.put("peer_id", Long.toString(peerId));
