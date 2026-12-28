@@ -29,6 +29,7 @@ import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.tgnet.tl.TL_keyboard;
 import org.telegram.tgnet.tl.TL_update;
+import org.telegram.ui.ChatActivity;
 import org.telegram.utils.twidget.WidgetMedia;
 
 import java.io.ByteArrayOutputStream;
@@ -77,7 +78,10 @@ public final class VkBridge {
         final boolean hidden;
         final TLRPC.TL_user botUser;
         volatile long lastSeenMessageId;
+        volatile long lastMessageId;
         volatile long lastMessageDate;
+        volatile VkModels.Message lastMessage;
+        volatile boolean seenInitialized;
         VkModels.Keyboard currentKeyboard;
         String keyboardSignature = "";
         int keyboardMessageId;
@@ -645,26 +649,26 @@ public final class VkBridge {
         }
     }
 
-    private static List<TLRPC.Message> loadChatHistory(VkChat chat, int count, boolean processProtocol) {
+    /** Loads a history window, newest first. {@code advanceLastSeen} is false for preview-only reads. */
+    private static List<TLRPC.Message> fetchChatHistory(VkChat chat, int count, long startMessageId, int offset,
+                                                       boolean processProtocol, boolean advanceLastSeen) {
         synchronized (chat.lock) {
-            List<VkModels.Message> history = chat.api.getHistory(chat.peerId, count);
+            List<VkModels.Message> history = chat.api.getHistory(chat.peerId, count, startMessageId, offset);
             List<TLRPC.Message> result = new ArrayList<>();
             long maxId = chat.lastSeenMessageId;
-            for (int i = history.size() - 1; i >= 0; i--) {
-                VkModels.Message vm = history.get(i);
+            for (VkModels.Message vm : history) {
                 VkWidgetProtocol protocol = VkWidgetProtocol.parse(vm.text);
                 if (processProtocol) handleProtocol(chat, vm, protocol);
                 TLRPC.Message msg = buildMessage(chat, vm);
                 if (msg != null) result.add(msg);
                 if (vm.id > maxId) maxId = vm.id;
             }
-            chat.lastSeenMessageId = maxId;
-            java.util.Collections.reverse(result);
+            if (advanceLastSeen) chat.lastSeenMessageId = maxId;
             return result;
         }
     }
 
-    private static void refreshConversations() {
+    private static boolean refreshConversations() {
         Map<Long, VkChat> discovered = new TreeMap<>();
         Map<Long, String> discoveredAvatars = new TreeMap<>();
         for (VkConfig.Account account : VkConfig.accounts()) {
@@ -676,20 +680,33 @@ public final class VkBridge {
                 long dialogId = dialogIdForPeer(conversation.peerId);
                 String title = conversation.title == null || conversation.title.isEmpty()
                         ? account.title : conversation.title;
-                TLRPC.TL_user bot = createUser(dialogId, title, "", "vkbot", true);
-                int index = (int) (conversation.peerId - 2000000000L);
-                VkChat chat = new VkChat(account, index, conversation.peerId, bot);
-                chat.lastSeenMessageId = conversation.lastMessageId;
+                VkChat existing = chatsByDialog.get(dialogId);
+                VkChat chat;
+                if (existing != null && existing.peerId == conversation.peerId && existing.account.id.equals(account.id)) {
+                    chat = existing;
+                    if (chat.botUser != null) chat.botUser.first_name = title;
+                    updateChatKeyboard(chat, conversation.currentKeyboard);
+                } else {
+                    TLRPC.TL_user bot = createUser(dialogId, title, "", "vkbot", true);
+                    int index = (int) (conversation.peerId - 2000000000L);
+                    chat = new VkChat(account, index, conversation.peerId, bot);
+                    chat.currentKeyboard = conversation.currentKeyboard;
+                    chat.keyboardSignature = keyboardSignature(conversation.currentKeyboard);
+                }
+                if (!chat.seenInitialized) {
+                    chat.lastSeenMessageId = conversation.lastMessageId;
+                    chat.seenInitialized = true;
+                }
+                chat.lastMessageId = conversation.lastMessageId;
                 chat.lastMessageDate = conversation.lastMessageDate;
-                chat.currentKeyboard = conversation.currentKeyboard;
-                chat.keyboardSignature = keyboardSignature(conversation.currentKeyboard);
+                chat.lastMessage = conversation.lastMessage;
                 discovered.put(conversation.peerId, chat);
                 if (conversation.photoUrl != null && !conversation.photoUrl.isEmpty()) {
                     discoveredAvatars.put(dialogId, conversation.photoUrl);
                 }
             }
         }
-        if (discovered.isEmpty()) return;
+        if (discovered.isEmpty()) return false;
         chats.clear();
         chatsByDialog.clear();
         avatarUrls.clear();
@@ -702,6 +719,7 @@ public final class VkBridge {
         users.add(currentUser);
         for (VkChat chat : chats) users.add(chat.botUser);
         AndroidUtilities.runOnUIThread(() -> MessagesController.getInstance(ACCOUNT).putUsers(users, true));
+        return true;
     }
 
     /** Synthetic bot-keyboard message backed by the VK conversation's current_keyboard. */
@@ -761,17 +779,14 @@ public final class VkBridge {
                 NotificationCenter.botKeyboardDidLoad, message, MessagesStorage.TopicKey.of(chat.dialogId, 0)));
     }
 
-    private static void refreshAllKeyboards() {
-        for (VkConfig.Account account : VkConfig.accounts()) {
-            try {
-                List<VkModels.Conversation> conversations = new VkApi(account).getConversations(100);
-                for (VkModels.Conversation conversation : conversations) {
-                    if (conversation.peerId < MIN_CHAT_PEER_ID) continue;
-                    VkChat chat = chatsByDialog.get(dialogIdForPeer(conversation.peerId));
-                    if (chat != null) updateChatKeyboard(chat, conversation.currentKeyboard);
+    private static void refreshChangedChats() {
+        for (VkChat chat : chats) {
+            if (chat.lastMessageId > chat.lastSeenMessageId) {
+                try {
+                    refreshChat(chat);
+                } catch (Exception e) {
+                    FileLog.e("VkBridge refresh failed", e);
                 }
-            } catch (Exception e) {
-                FileLog.e("VkBridge keyboard refresh failed", e);
             }
         }
     }
@@ -803,22 +818,16 @@ public final class VkBridge {
         Utilities.globalQueue.postRunnable(() -> {
             refreshConversations();
             TLRPC.TL_messages_dialogs dialogsRes = new TLRPC.TL_messages_dialogs();
-            boolean firstChat = true;
             for (VkChat chat : chats) {
                 if (chat.hidden) continue;
-                if (!firstChat) {
-                    try {
-                        Thread.sleep(500);
-                    } catch (InterruptedException ignored) {
-                    }
-                }
-                firstChat = false;
-                List<TLRPC.Message> messages = loadChatHistory(chat, 50, true);
                 TLRPC.Message latest = null;
-                for (TLRPC.Message m : messages) {
-                    if (latest == null || m.date > latest.date || (m.date == latest.date && m.id > latest.id)) {
-                        latest = m;
-                    }
+                VkModels.Message lastVm = chat.lastMessage;
+                if (lastVm != null) {
+                    latest = buildMessage(chat, lastVm);
+                }
+                if (latest == null) {
+                    List<TLRPC.Message> recent = fetchChatHistory(chat, 5, 0L, 0, false, false);
+                    if (!recent.isEmpty()) latest = recent.get(0);
                 }
                 if (latest == null) latest = buildPlaceholderMessage(chat);
                 dialogsRes.messages.add(latest);
@@ -848,16 +857,33 @@ public final class VkBridge {
                                     int classGuid, int load_type, int last_message_id, int mode, long threadMessageId,
                                     int loadIndex, int first_unread, int unread_count, int last_date,
                                     boolean queryFromServer, int mentionsCount, boolean processMessages, boolean isTopic) {
-        VkChat chat = chatForDialog(dialogId);
-        if (chat == null) return;
         Utilities.globalQueue.postRunnable(() -> {
-            List<TLRPC.Message> messages = loadChatHistory(chat, 50, true);
             TLRPC.TL_messages_messages res = new TLRPC.TL_messages_messages();
-            for (TLRPC.Message m : messages) {
-                if (max_id > 0 && m.id > max_id) continue;
-                res.messages.add(m);
+            VkChat chat = chatForDialog(dialogId);
+            if (chat != null) {
+                if (mode == ChatActivity.MODE_DEFAULT) {
+                    int requestCount = Math.max(count, 1);
+                    long startMessageId = 0L;
+                    int offset = 0;
+                    if (max_id > 0) {
+                        if (load_type == MessagesController.LOAD_AROUND_MESSAGE) {
+                            startMessageId = max_id;
+                            offset = -(requestCount / 2);
+                        } else if (load_type == MessagesController.LOAD_FORWARD) {
+                            startMessageId = max_id;
+                            offset = -requestCount;
+                        } else if (load_type == MessagesController.LOAD_FROM_UNREAD) {
+                            startMessageId = max_id;
+                            offset = -(requestCount - 6);
+                        } else if (load_type != MessagesController.LOAD_AROUND_DATE) {
+                            startMessageId = max_id;
+                            offset = 1;
+                        }
+                    }
+                    res.messages.addAll(fetchChatHistory(chat, requestCount, startMessageId, offset, true, true));
+                }
+                res.users.add(chat.botUser);
             }
-            res.users.add(chat.botUser);
             if (!res.users.contains(currentUser)) res.users.add(currentUser);
             MessagesController.getInstance(ACCOUNT).processLoadedMessages(
                     res, res.messages.size(), dialogId, mergeDialogId, count, max_id, offset_date,
@@ -1652,13 +1678,11 @@ public final class VkBridge {
         }
         Thread historyThread = new Thread(() -> {
             while (true) {
-                refreshAllKeyboards();
-                for (VkChat chat : chats) {
-                    try {
-                        refreshChat(chat);
-                    } catch (Exception e) {
-                        FileLog.e("VkBridge refresh failed", e);
-                    }
+                try {
+                    refreshConversations();
+                    refreshChangedChats();
+                } catch (Exception e) {
+                    FileLog.e("VkBridge refresh failed", e);
                 }
                 try {
                     Thread.sleep(20000);
@@ -1669,10 +1693,6 @@ public final class VkBridge {
         }, "vk-history-poll");
         historyThread.setDaemon(true);
         historyThread.start();
-    }
-
-    private static void refreshAccountChats(VkConfig.Account account) {
-        refreshAccountChats(account, null);
     }
 
     private static void refreshAccountChats(VkConfig.Account account, Set<Long> peerIds) {
@@ -1726,13 +1746,14 @@ public final class VkBridge {
                         if (peerId != 0) peerIds.add(peerId);
                     }
                     if (!peerIds.isEmpty()) {
+                        refreshConversations();
                         refreshAccountChats(account, peerIds);
                         lastFullRefresh = System.currentTimeMillis();
                     } else if (System.currentTimeMillis() - lastFullRefresh > 10000) {
-                        refreshAccountChats(account);
+                        refreshConversations();
+                        refreshChangedChats();
                         lastFullRefresh = System.currentTimeMillis();
                     }
-                    refreshAllKeyboards();
                 }
             } catch (Exception e) {
                 FileLog.e("VkBridge long poll failed", e);

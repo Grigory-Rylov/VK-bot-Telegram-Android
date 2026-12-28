@@ -2457,6 +2457,9 @@ public class ChatActivity extends BaseFragment implements
 
         @Override
         public boolean hasScheduledMessages() {
+            if (VkBridge.isEnabled()) {
+                return false;
+            }
             if (getMessagesController().isForum(getDialogId()) && !isTopic || chatMode == MODE_WELCOME_MESSAGES) {
                 return false;
             }
@@ -23012,7 +23015,7 @@ public class ChatActivity extends BaseFragment implements
                 }
             }
         }
-        if (messages.isEmpty() && currentEncryptedChat == null && currentUser != null && currentUser.bot && botUser == null && !UserObject.isBotForum(currentUser)) {
+        if (!VkBridge.isEnabled() && messages.isEmpty() && currentEncryptedChat == null && currentUser != null && currentUser.bot && botUser == null && !UserObject.isBotForum(currentUser)) {
             botUser = "";
             updateBottomOverlay();
         }
@@ -23639,7 +23642,7 @@ public class ChatActivity extends BaseFragment implements
                             chatActivityEnterView.setButtons(null, false);
                         }
                     }
-                    if (currentEncryptedChat == null && currentUser != null && currentUser.bot && botUser == null) {
+                    if (!VkBridge.isEnabled() && currentEncryptedChat == null && currentUser != null && currentUser.bot && botUser == null) {
                         botUser = "";
                         updateBottomOverlay();
                     }
@@ -26568,7 +26571,7 @@ public class ChatActivity extends BaseFragment implements
         if (chatAdapter != null) {
             chatAdapter.notifyDataSetChanged(false);
         }
-        if (currentEncryptedChat == null && currentUser != null && currentUser.bot && botUser == null) {
+        if (!VkBridge.isEnabled() && currentEncryptedChat == null && currentUser != null && currentUser.bot && botUser == null) {
             botUser = "";
             updateBottomOverlay();
         }
@@ -28070,7 +28073,7 @@ public class ChatActivity extends BaseFragment implements
                         chatActivityEnterView.setButtons(null, false);
                     }
                 }
-                if (currentEncryptedChat == null && currentUser != null && currentUser.bot && botUser == null) {
+                if (!VkBridge.isEnabled() && currentEncryptedChat == null && currentUser != null && currentUser.bot && botUser == null) {
                     botUser = "";
                     updateBottomOverlay();
                 }
@@ -29414,7 +29417,7 @@ public class ChatActivity extends BaseFragment implements
                     bottomOverlayChatText.setText(LocaleController.getString(R.string.ChannelUnmuteNoCaps), true);
                 }
                 showBottomOverlayProgress(false, true);
-            } else if (botUser != null && currentUser.bot && !UserObject.isDeleted(currentUser)) {
+            } else if (!VkBridge.isEnabled() && botUser != null && currentUser.bot && !UserObject.isDeleted(currentUser)) {
                 if (bottomOverlayStartButton != null) {
                     bottomOverlayStartButton.setVisibility(View.VISIBLE);
                 }
@@ -29571,7 +29574,7 @@ public class ChatActivity extends BaseFragment implements
                     headerItem.setVisibility(View.VISIBLE);
                 }
             } else {
-                if (botUser != null && currentUser != null && currentUser.bot || currentUser != null && currentUser.id == UserObject.VERIFY || chatMode == MODE_SAVED && getSavedDialogId() != getUserConfig().getClientUserId()) {
+                if (!VkBridge.isEnabled() && botUser != null && currentUser != null && currentUser.bot || currentUser != null && currentUser.id == UserObject.VERIFY || chatMode == MODE_SAVED && getSavedDialogId() != getUserConfig().getClientUserId()) {
                     bottomChannelButtonsLayout.setVisibility(View.VISIBLE);
                     chatActivityEnterView.setVisibility(View.INVISIBLE);
                 } else {
@@ -37145,6 +37148,7 @@ public class ChatActivity extends BaseFragment implements
     }
 
     public boolean canScheduleMessage() {
+        if (VkBridge.isEnabled()) return false;
         if (isQuickRepliesOrWelcomeMessagesMode()) return false;
         if (getMessagesController().isMonoForum(getDialogId())) {
             return false;

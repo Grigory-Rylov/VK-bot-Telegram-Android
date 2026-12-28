@@ -154,9 +154,19 @@ public final class VkApi {
     }
 
     public List<VkModels.Message> getHistory(long peerId, int count) {
+        return getHistory(peerId, count, 0L, 0);
+    }
+
+    /**
+     * {@code startMessageId} anchors the window at a message (inclusive); {@code offset} moves the
+     * start index (positive: older, negative: newer), matching Telegram's add_offset semantics.
+     */
+    public List<VkModels.Message> getHistory(long peerId, int count, long startMessageId, int offset) {
         Map<String, String> params = new LinkedHashMap<>();
         params.put("peer_id", Long.toString(peerId));
         params.put("count", Integer.toString(count));
+        if (startMessageId > 0) params.put("start_message_id", Long.toString(startMessageId));
+        if (offset != 0) params.put("offset", Integer.toString(offset));
         Object response = call("messages.getHistory", params, false);
         List<VkModels.Message> result = new ArrayList<>();
         if (!(response instanceof JSONObject)) return result;
@@ -203,6 +213,8 @@ public final class VkApi {
             parsed.lastMessageId = conversation.optLong("last_message_id", 0L);
             parsed.lastMessageDate = conversation.optLong("timestamp", 0L);
             parsed.photoUrl = photoUrl;
+            JSONObject lastMessage = item.optJSONObject("last_message");
+            if (lastMessage != null) parsed.lastMessage = parseMessage(lastMessage, peerId);
             JSONObject currentKeyboard = conversation.optJSONObject("current_keyboard");
             if (currentKeyboard != null) parsed.currentKeyboard = parseKeyboard(currentKeyboard);
             result.add(parsed);

@@ -9686,7 +9686,7 @@ public class MessagesController extends BaseController implements NotificationCe
         if (BuildVars.LOGS_ENABLED) {
             FileLog.d("load messages in chat " + dialogId + " topic_id " + threadMessageId + " count " + count + " max_id " + max_id + " cache " + fromCache + " mindate = " + minDate + " guid " + classGuid + " load_type " + load_type + " last_message_id " + last_message_id + " mode " + mode + " index " + loadIndex + " firstUnread " + first_unread + " unread_count " + unread_count + " last_date " + last_date + " queryFromServer " + queryFromServer + " isTopic " + isTopic);
         }
-        if (VkBridge.isEnabled()) {
+        if (VkBridge.isEnabled() && (!fromCache || mode != ChatActivity.MODE_DEFAULT)) {
             VkBridge.loadMessages(dialogId, mergeDialogId, count, max_id, offset_date, classGuid, load_type,
                     last_message_id, mode, threadMessageId, loadIndex, first_unread, unread_count, last_date,
                     queryFromServer, mentionsCount, processMessages, isTopic);
@@ -10646,7 +10646,7 @@ public class MessagesController extends BaseController implements NotificationCe
             return;
         }
         loadingDialogs.put(folderId, true);
-        if (VkBridge.isEnabled()) {
+        if (VkBridge.isEnabled() && !fromCache) {
             VkBridge.loadDialogs(folderId, count);
             return;
         }

@@ -73,6 +73,7 @@ public final class VkModels {
         public long lastMessageDate;
         public String photoUrl;
         public Keyboard currentKeyboard;
+        public Message lastMessage;
     }
 
     public static final class LongPollServer {
