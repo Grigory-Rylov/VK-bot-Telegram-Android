@@ -10102,6 +10102,9 @@ public class MessagesController extends BaseController implements NotificationCe
             FileLog.d("processLoadedMessages size " + messagesRes.messages.size() + " in chat " + dialogId + " topic_id " + threadMessageId + " count " + count + " max_id " + max_id + " cache " + isCache + " guid " + classGuid + " load_type " + load_type + " last_message_id " + last_message_id + " index " + loadIndex + " firstUnread " + first_unread + " unread_count " + unread_count + " last_date " + last_date + " queryFromServer " + queryFromServer + " isTopic " + isTopic + " mode " + mode);
         }
         Timer.Task t1 = Timer.start(loaderLogger, "processLoadedMessages");
+        if (isCache && mode == 0 && VkBridge.isEnabled() && VkBridge.isVkDialog(dialogId) && messagesRes.messages != null) {
+            VkBridge.upgradeImageDocs(dialogId, messagesRes.messages);
+        }
         if (mode == 0 && messagesRes.messages != null) {
             checkDialogRepliedMessages(dialogId, messagesRes.messages);
         }

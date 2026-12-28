@@ -162,14 +162,29 @@ public final class VkApi {
      * start index (positive: older, negative: newer), matching Telegram's add_offset semantics.
      */
     public VkModels.Message getMessageById(long messageId) {
+        List<VkModels.Message> messages = getMessagesByIds(java.util.Collections.singletonList(messageId));
+        return messages.isEmpty() ? null : messages.get(0);
+    }
+
+    public List<VkModels.Message> getMessagesByIds(List<Long> messageIds) {
+        List<VkModels.Message> result = new ArrayList<>();
+        if (messageIds == null || messageIds.isEmpty()) return result;
+        StringBuilder ids = new StringBuilder();
+        for (int i = 0; i < messageIds.size(); i++) {
+            if (i > 0) ids.append(',');
+            ids.append(messageIds.get(i));
+        }
         Map<String, String> params = new LinkedHashMap<>();
-        params.put("message_ids", Long.toString(messageId));
+        params.put("message_ids", ids.toString());
         Object response = call("messages.getById", params, false);
-        if (!(response instanceof JSONObject)) return null;
+        if (!(response instanceof JSONObject)) return result;
         JSONArray items = ((JSONObject) response).optJSONArray("items");
-        if (items == null || items.length() == 0) return null;
-        JSONObject item = items.optJSONObject(0);
-        return item == null ? null : parseMessage(item, 0L);
+        if (items == null) return result;
+        for (int i = 0; i < items.length(); i++) {
+            JSONObject item = items.optJSONObject(i);
+            if (item != null) result.add(parseMessage(item, 0L));
+        }
+        return result;
     }
 
     public List<VkModels.Message> getHistory(long peerId, int count, long startMessageId, int offset) {
@@ -325,6 +340,40 @@ public final class VkApi {
         doc.url = obj.optString("url", null);
         doc.size = obj.optLong("size", 0L);
         doc.ext = obj.optString("ext", null);
+        JSONObject preview = obj.optJSONObject("preview");
+        JSONObject previewPhoto = preview != null ? preview.optJSONObject("photo") : null;
+        JSONArray sizes = previewPhoto != null ? previewPhoto.optJSONArray("sizes") : null;
+        if (sizes != null) {
+            int bestArea = -1;
+            String fallbackUrl = null;
+            int fallbackWidth = 0;
+            int fallbackHeight = 0;
+            for (int i = 0; i < sizes.length(); i++) {
+                JSONObject size = sizes.optJSONObject(i);
+                if (size == null) continue;
+                String src = size.optString("src", "");
+                if (src.isEmpty()) continue;
+                int width = size.optInt("width", 0);
+                int height = size.optInt("height", 0);
+                if (fallbackUrl == null || width > fallbackWidth) {
+                    fallbackUrl = src;
+                    fallbackWidth = width;
+                    fallbackHeight = height;
+                }
+                int area = width * height;
+                if (width <= 1280 && area > bestArea) {
+                    bestArea = area;
+                    doc.previewUrl = src;
+                    doc.previewWidth = width;
+                    doc.previewHeight = height;
+                }
+            }
+            if (doc.previewUrl == null) {
+                doc.previewUrl = fallbackUrl;
+                doc.previewWidth = fallbackWidth;
+                doc.previewHeight = fallbackHeight;
+            }
+        }
         return doc;
     }
 

@@ -158,6 +158,8 @@ public final class VkBridge {
     private static final Map<Integer, String> vkMediaUrls = new ConcurrentHashMap<>();
     private static final Map<Integer, String> vkPhotoUrlsByMessageId = new ConcurrentHashMap<>();
     private static final Set<Integer> pendingPhotoLookups = ConcurrentHashMap.newKeySet();
+    private static final Set<Integer> attemptedImageDocUpgrades = ConcurrentHashMap.newKeySet();
+    private static final Set<Integer> pendingImageDocUpgrades = ConcurrentHashMap.newKeySet();
     private static TLRPC.TL_user currentUser;
     private static final Set<Long> sentMessageIds = Collections.synchronizedSet(new HashSet<>());
     private static final Set<LocalEcho> activeEchoes = Collections.synchronizedSet(new HashSet<>());
@@ -288,6 +290,8 @@ public final class VkBridge {
             vkMediaUrls.clear();
             vkPhotoUrlsByMessageId.clear();
             pendingPhotoLookups.clear();
+            attemptedImageDocUpgrades.clear();
+            pendingImageDocUpgrades.clear();
             builtMessages.clear();
             widgetMessageIds.clear();
             messageWidgetIds.clear();
@@ -398,30 +402,7 @@ public final class VkBridge {
             msg.message = manifest.caption != null ? manifest.caption : "";
         } else if (!vm.photos.isEmpty() && vm.photos.get(0).url != null && !vm.photos.get(0).url.isEmpty()) {
             VkModels.Photo vkPhoto = vm.photos.get(0);
-            TLRPC.TL_photo photo = new TLRPC.TL_photo();
-            photo.id = vm.id;
-            photo.access_hash = 0;
-            photo.file_reference = vkPhoto.url.getBytes(StandardCharsets.UTF_8);
-            photo.date = (int) vm.date;
-            photo.dc_id = 1;
-            photo.sizes = new ArrayList<>();
-            TLRPC.TL_photoSize size = new TLRPC.TL_photoSize();
-            size.type = "x";
-            size.w = vkPhoto.width;
-            size.h = vkPhoto.height;
-            size.size = 0;
-            TLRPC.TL_fileLocationToBeDeprecated location = new TLRPC.TL_fileLocationToBeDeprecated();
-            location.volume_id = VK_MEDIA_VOLUME_ID;
-            location.local_id = vkMediaLocalId.getAndIncrement();
-            location.secret = 0;
-            location.dc_id = 1;
-            size.location = location;
-            photo.sizes.add(size);
-            vkMediaUrls.put(location.local_id, vkPhoto.url);
-            vkPhotoUrlsByMessageId.put((int) vm.id, vkPhoto.url);
-            TLRPC.TL_messageMediaPhoto media = new TLRPC.TL_messageMediaPhoto();
-            media.photo = photo;
-            msg.media = media;
+            msg.media = buildPhotoMedia(vm.id, vm.date, vkPhoto.url, vkPhoto.width, vkPhoto.height);
             msg.flags = TLObject.setFlag(msg.flags, TLObject.FLAG_9, true);
             msg.message = vm.text == null ? "" : vm.text;
         } else if (!vm.audioMessages.isEmpty()) {
@@ -459,25 +440,31 @@ public final class VkBridge {
             msg.message = vm.text == null ? "" : vm.text;
         } else if (!vm.docs.isEmpty() && vm.docs.get(0).title != null) {
             VkModels.Doc vkDoc = vm.docs.get(0);
-            TLRPC.TL_document document = new TLRPC.TL_document();
-            document.id = vkDoc.id;
-            document.access_hash = 0;
-            document.file_reference = new byte[0];
-            document.dc_id = 1;
-            document.size = vkDoc.size;
-            document.file_name = vkDoc.title;
-            document.mime_type = guessMimeType(vkDoc.title);
-            document.attributes = new ArrayList<>();
-            TLRPC.TL_documentAttributeFilename filename = new TLRPC.TL_documentAttributeFilename();
-            filename.file_name = vkDoc.title;
-            document.attributes.add(filename);
-            vkDocs.put(vkDoc.id, vkDoc);
-            vkDocChats.put(vkDoc.id, chat);
-            TLRPC.TL_messageMediaDocument media = new TLRPC.TL_messageMediaDocument();
-            media.document = document;
-            msg.media = media;
-            msg.flags = TLObject.setFlag(msg.flags, TLObject.FLAG_9, true);
-            msg.message = vm.text == null ? "" : vm.text;
+            if (vkDoc.previewUrl != null && !vkDoc.previewUrl.isEmpty() && isImageDocName(vkDoc.title)) {
+                msg.media = buildPhotoMedia(vm.id, vm.date, vkDoc.previewUrl, vkDoc.previewWidth, vkDoc.previewHeight);
+                msg.flags = TLObject.setFlag(msg.flags, TLObject.FLAG_9, true);
+                msg.message = vm.text == null ? "" : vm.text;
+            } else {
+                TLRPC.TL_document document = new TLRPC.TL_document();
+                document.id = vkDoc.id;
+                document.access_hash = 0;
+                document.file_reference = new byte[0];
+                document.dc_id = 1;
+                document.size = vkDoc.size;
+                document.file_name = vkDoc.title;
+                document.mime_type = guessMimeType(vkDoc.title);
+                document.attributes = new ArrayList<>();
+                TLRPC.TL_documentAttributeFilename filename = new TLRPC.TL_documentAttributeFilename();
+                filename.file_name = vkDoc.title;
+                document.attributes.add(filename);
+                vkDocs.put(vkDoc.id, vkDoc);
+                vkDocChats.put(vkDoc.id, chat);
+                TLRPC.TL_messageMediaDocument media = new TLRPC.TL_messageMediaDocument();
+                media.document = document;
+                msg.media = media;
+                msg.flags = TLObject.setFlag(msg.flags, TLObject.FLAG_9, true);
+                msg.message = vm.text == null ? "" : vm.text;
+            }
         } else {
             String text = vm.text;
             msg.message = text == null ? "" : text;
@@ -491,6 +478,95 @@ public final class VkBridge {
         }
         builtMessages.put(vm.id, msg);
         return msg;
+    }
+
+    private static TLRPC.TL_messageMediaPhoto buildPhotoMedia(long messageId, long date, String url, int width, int height) {
+        TLRPC.TL_photo photo = new TLRPC.TL_photo();
+        photo.id = messageId;
+        photo.access_hash = 0;
+        photo.file_reference = url.getBytes(StandardCharsets.UTF_8);
+        photo.date = (int) date;
+        photo.dc_id = 1;
+        photo.sizes = new ArrayList<>();
+        TLRPC.TL_photoSize size = new TLRPC.TL_photoSize();
+        size.type = "x";
+        size.w = width > 0 ? width : 1;
+        size.h = height > 0 ? height : 1;
+        size.size = 0;
+        TLRPC.TL_fileLocationToBeDeprecated location = new TLRPC.TL_fileLocationToBeDeprecated();
+        location.volume_id = VK_MEDIA_VOLUME_ID;
+        location.local_id = vkMediaLocalId.getAndIncrement();
+        location.secret = 0;
+        location.dc_id = 1;
+        size.location = location;
+        photo.sizes.add(size);
+        vkMediaUrls.put(location.local_id, url);
+        vkPhotoUrlsByMessageId.put((int) messageId, url);
+        TLRPC.TL_messageMediaPhoto media = new TLRPC.TL_messageMediaPhoto();
+        media.photo = photo;
+        return media;
+    }
+
+    private static boolean isImageDocName(String name) {
+        if (name == null) return false;
+        int dot = name.lastIndexOf('.');
+        if (dot < 0 || dot == name.length() - 1) return false;
+        String ext = name.substring(dot + 1).toLowerCase(java.util.Locale.US);
+        return "png".equals(ext) || "jpg".equals(ext) || "jpeg".equals(ext) || "webp".equals(ext) || "bmp".equals(ext);
+    }
+
+    /** Upgrades cached VK image documents (sent as doc attachments) into photo messages. */
+    public static void upgradeImageDocs(long dialogId, List<TLRPC.Message> messages) {
+        if (messages == null || messages.isEmpty()) return;
+        List<Long> ids = new ArrayList<>();
+        for (TLRPC.Message message : messages) {
+            if (message == null || message.id <= 0) continue;
+            if (!(message.media instanceof TLRPC.TL_messageMediaDocument)) continue;
+            TLRPC.Document document = message.media.document;
+            if (document == null || !isImageDocName(document.file_name)) continue;
+            if (!attemptedImageDocUpgrades.contains(message.id) && pendingImageDocUpgrades.add(message.id)) {
+                ids.add((long) message.id);
+            }
+        }
+        if (ids.isEmpty()) return;
+        Utilities.globalQueue.postRunnable(() -> {
+            try {
+                List<VkModels.Message> fetched = null;
+                for (VkConfig.Account account : VkConfig.accounts()) {
+                    fetched = new VkApi(account).getMessagesByIds(ids);
+                    if (fetched != null && !fetched.isEmpty()) break;
+                }
+                if (fetched == null || fetched.isEmpty()) return;
+                List<TLRPC.Message> upgraded = new ArrayList<>();
+                for (VkModels.Message vm : fetched) {
+                    if (vm == null) continue;
+                    attemptedImageDocUpgrades.add((int) vm.id);
+                    VkChat chat = chatsByDialog.get(dialogIdForPeer(vm.peerId));
+                    if (chat == null) continue;
+                    TLRPC.Message built = buildMessage(chat, vm);
+                    if (built != null && built.media instanceof TLRPC.TL_messageMediaPhoto) {
+                        upgraded.add(built);
+                    }
+                }
+                if (upgraded.isEmpty()) return;
+                for (TLRPC.Message message : upgraded) {
+                    AndroidUtilities.runOnUIThread(() -> NotificationCenter.getInstance(ACCOUNT).postNotificationName(
+                            NotificationCenter.updateMessageMedia, message));
+                }
+                TLRPC.TL_messages_messages persist = new TLRPC.TL_messages_messages();
+                persist.messages.addAll(upgraded);
+                VkChat chat = chatsByDialog.get(dialogId);
+                if (chat != null) {
+                    persist.users.add(currentUser);
+                    persist.users.add(chat.botUser);
+                }
+                MessagesStorage.getInstance(ACCOUNT).putMessages(persist, dialogId, -2, 0, false, 0, 0);
+            } catch (Exception e) {
+                FileLog.e("VkBridge image doc upgrade failed", e);
+            } finally {
+                for (Long id : ids) pendingImageDocUpgrades.remove(id.intValue());
+            }
+        });
     }
 
     private static TLRPC.ReplyMarkup buildReplyMarkup(VkModels.Keyboard keyboard) {

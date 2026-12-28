@@ -16,6 +16,9 @@ public final class VkModels {
         public String url;
         public long size;
         public String ext;
+        public String previewUrl;
+        public int previewWidth;
+        public int previewHeight;
     }
 
     public static final class Photo {
