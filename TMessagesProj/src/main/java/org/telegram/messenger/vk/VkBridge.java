@@ -353,12 +353,26 @@ public final class VkBridge {
         return chatForDialog(dialogId) != null;
     }
 
-    /** The paired reasoning chat sits at dialog id + 1; only main (even) chats link forward. */
+    /** Paired reasoning chat: matched by "<name> chat" -> "<name> reasoning", falling back to dialog id + 1. */
     public static long reasoningDialogIdFor(long dialogId) {
+        VkChat chat = chatsByDialog.get(dialogId);
+        if (chat == null || chat.hidden) return 0;
+        String title = chat.botUser != null ? chat.botUser.first_name : null;
+        if (title != null) {
+            title = title.trim();
+            if (title.endsWith(" chat")) {
+                String reasoningTitle = title.substring(0, title.length() - " chat".length()).trim() + " reasoning";
+                for (VkChat candidate : chats) {
+                    if (candidate.hidden || candidate.botUser == null) continue;
+                    if (reasoningTitle.equals(candidate.botUser.first_name.trim())) return candidate.dialogId;
+                }
+                return 0;
+            }
+        }
         if ((dialogId & 1L) != 0) return 0;
         long next = dialogId + 1;
-        VkChat chat = chatsByDialog.get(next);
-        return chat != null && !chat.hidden ? next : 0;
+        VkChat nextChat = chatsByDialog.get(next);
+        return nextChat != null && !nextChat.hidden ? next : 0;
     }
 
     private static TLRPC.Message buildMessage(VkChat chat, VkModels.Message vm) {
