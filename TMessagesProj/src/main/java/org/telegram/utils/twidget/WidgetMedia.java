@@ -7,6 +7,7 @@ import android.view.View;
 
 import org.json.JSONObject;
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.vk.VkBridge;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.FileLog;
@@ -77,6 +78,28 @@ public final class WidgetMedia {
     private static final int KEEP_WIDTHS = 4;
     /** Widgets measured off screen at once ({@link #measure}). */
     private static final int MEASURE_AT_ONCE = 3;
+    /** VK widgets may boot a large inline script; the engine allows 1..4 times the base CPU window. */
+    private static final int WIDGET_CPU_MULTIPLIER = 4;
+
+    /**
+     * VK bot widgets are arbitrary HTML (for example an inline MQTT dashboard), not Telegram profile-1
+     * widgets, so their boot script can exceed the default 500 ms CPU window. Lift the runtime quotas
+     * before VK history creates widget sessions.
+     */
+    public static void relaxLimitsForVkWidgets() {
+        try {
+            WidgetEngine.limits(new JSONObject()
+                    .put("policy", "compat")
+                    .put("cpuQuotaMs", 10000)
+                    .put("cpuQuotaWindowMs", 1000)
+                    .put("mainThreadQuotaMs", 10000)
+                    .put("maxTimers", 256)
+                    .put("memoryLimitBytes", 64 << 20)
+                    .toString().getBytes(StandardCharsets.UTF_8));
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
+    }
     /** A measurement ends this long after it started even without a loaded frame (one that never loads). */
     private static final long MEASURE_LIMIT_MS = 4000;
     /** `local` is written this long after the widget's last change, at once when it is hidden or the app pauses. */
@@ -397,7 +420,7 @@ public final class WidgetMedia {
                 if (entry.html == null) return null;
                 Context context = ApplicationLoader.applicationContext;
                 WidgetSandboxMessage message = new WidgetSandboxMessage(
-                        context, entry.messageId, entry.url, "", entry.html, false, 1);
+                        context, entry.messageId, entry.url, "", entry.html, false, WIDGET_CPU_MULTIPLIER);
                 message.setSdk(locale(), null);
                 message.setProcessKey(WidgetSandboxSession.processKey(entry.account, entry.botId));
                 message.setContext(contextOf(entry));
@@ -1039,6 +1062,10 @@ public final class WidgetMedia {
      * would drop what the bot needs.
      */
     private static void sendQuery(Entry entry, TLRPC.WidgetQueryType type, byte[] data, int[] requestId, Utilities.Callback2<TLRPC.TL_messages_botWidgetQueryAnswer, TLRPC.TL_error> done) {
+        if (VkBridge.isEnabled()) {
+            VkBridge.widgetQuery(entry.account, entry.dialogId, entry.messageId, data, requestId, done);
+            return;
+        }
         final boolean plain = type instanceof TLRPC.TL_widgetQueryTypeData && !((TLRPC.TL_widgetQueryTypeData) type).with_wallet;
         final boolean legacy = legacyQuery[entry.account];
         if (legacy && !plain) {

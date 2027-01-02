@@ -209,6 +209,8 @@ import org.telegram.messenger.utils.ViewOutlineProviderImpl;
 import org.telegram.messenger.utils.tlutils.TLKeyboardHelper;
 import org.telegram.messenger.utils.tlutils.TlUtils;
 import org.telegram.messenger.voip.VoIPService;
+import org.telegram.messenger.vk.VkBridge;
+import org.telegram.messenger.vk.VkConfig;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
@@ -1732,6 +1734,7 @@ public class ChatActivity extends BaseFragment implements
 
     private final static int chat_menu_topic_create = 73;
     private final static int chat_menu_topics_panel = 75;
+    private final static int open_paired_chat = 76;
 
     private final static int id_chat_compose_panel = 1000;
 
@@ -2454,6 +2457,9 @@ public class ChatActivity extends BaseFragment implements
 
         @Override
         public boolean hasScheduledMessages() {
+            if (VkBridge.isEnabled()) {
+                return false;
+            }
             if (getMessagesController().isForum(getDialogId()) && !isTopic || chatMode == MODE_WELCOME_MESSAGES) {
                 return false;
             }
@@ -3881,6 +3887,15 @@ public class ChatActivity extends BaseFragment implements
                 } else if (id == open_direct) {
                     if (currentChat == null) return;
                     presentFragment(ChatActivity.of(-currentChat.linked_monoforum_id));
+                } else if (id == open_paired_chat) {
+                    long reasoningDialogId = VkBridge.reasoningDialogIdFor(dialog_id);
+                    if (reasoningDialogId == 0) return;
+                    BaseFragment previous = getFragmentForAlert(0);
+                    if (previous instanceof ChatActivity && ((ChatActivity) previous).getDialogId() == reasoningDialogId) {
+                        finishFragment();
+                    } else {
+                        presentFragment(ChatActivity.of(reasoningDialogId));
+                    }
                 } else if (id == charge_fee ) {
                     long user_id = dialog_id;
                     long parent_id = 0;
@@ -4385,6 +4400,12 @@ public class ChatActivity extends BaseFragment implements
             });
             otherIcon.addView(headerItem.getIconView());
             headerItem.setContentDescription(LocaleController.getString(R.string.AccDescrMoreOptions));
+
+            if (chatMode == 0 && VkConfig.isEnabled()) {
+                if (VkBridge.reasoningDialogIdFor(dialog_id) != 0) {
+                    headerItem.lazilyAddSubItem(open_paired_chat, R.drawable.msg_discussion, LocaleController.getString(R.string.OpenReasoningChat));
+                }
+            }
 
             if (currentUser != null && currentUser.self && chatMode != MODE_SAVED) {
                 savedChatsItem = headerItem.lazilyAddSubItem(view_as_topics, R.drawable.msg_topics, LocaleController.getString(R.string.SavedViewAsChats));
@@ -22994,7 +23015,7 @@ public class ChatActivity extends BaseFragment implements
                 }
             }
         }
-        if (messages.isEmpty() && currentEncryptedChat == null && currentUser != null && currentUser.bot && botUser == null && !UserObject.isBotForum(currentUser)) {
+        if (!VkBridge.isEnabled() && messages.isEmpty() && currentEncryptedChat == null && currentUser != null && currentUser.bot && botUser == null && !UserObject.isBotForum(currentUser)) {
             botUser = "";
             updateBottomOverlay();
         }
@@ -23621,7 +23642,7 @@ public class ChatActivity extends BaseFragment implements
                             chatActivityEnterView.setButtons(null, false);
                         }
                     }
-                    if (currentEncryptedChat == null && currentUser != null && currentUser.bot && botUser == null) {
+                    if (!VkBridge.isEnabled() && currentEncryptedChat == null && currentUser != null && currentUser.bot && botUser == null) {
                         botUser = "";
                         updateBottomOverlay();
                     }
@@ -26550,7 +26571,7 @@ public class ChatActivity extends BaseFragment implements
         if (chatAdapter != null) {
             chatAdapter.notifyDataSetChanged(false);
         }
-        if (currentEncryptedChat == null && currentUser != null && currentUser.bot && botUser == null) {
+        if (!VkBridge.isEnabled() && currentEncryptedChat == null && currentUser != null && currentUser.bot && botUser == null) {
             botUser = "";
             updateBottomOverlay();
         }
@@ -28052,7 +28073,7 @@ public class ChatActivity extends BaseFragment implements
                         chatActivityEnterView.setButtons(null, false);
                     }
                 }
-                if (currentEncryptedChat == null && currentUser != null && currentUser.bot && botUser == null) {
+                if (!VkBridge.isEnabled() && currentEncryptedChat == null && currentUser != null && currentUser.bot && botUser == null) {
                     botUser = "";
                     updateBottomOverlay();
                 }
@@ -29396,7 +29417,7 @@ public class ChatActivity extends BaseFragment implements
                     bottomOverlayChatText.setText(LocaleController.getString(R.string.ChannelUnmuteNoCaps), true);
                 }
                 showBottomOverlayProgress(false, true);
-            } else if (botUser != null && currentUser.bot && !UserObject.isDeleted(currentUser)) {
+            } else if (!VkBridge.isEnabled() && botUser != null && currentUser.bot && !UserObject.isDeleted(currentUser)) {
                 if (bottomOverlayStartButton != null) {
                     bottomOverlayStartButton.setVisibility(View.VISIBLE);
                 }
@@ -29553,7 +29574,7 @@ public class ChatActivity extends BaseFragment implements
                     headerItem.setVisibility(View.VISIBLE);
                 }
             } else {
-                if (botUser != null && currentUser != null && currentUser.bot || currentUser != null && currentUser.id == UserObject.VERIFY || chatMode == MODE_SAVED && getSavedDialogId() != getUserConfig().getClientUserId()) {
+                if (!VkBridge.isEnabled() && botUser != null && currentUser != null && currentUser.bot || currentUser != null && currentUser.id == UserObject.VERIFY || chatMode == MODE_SAVED && getSavedDialogId() != getUserConfig().getClientUserId()) {
                     bottomChannelButtonsLayout.setVisibility(View.VISIBLE);
                     chatActivityEnterView.setVisibility(View.INVISIBLE);
                 } else {
@@ -37127,6 +37148,7 @@ public class ChatActivity extends BaseFragment implements
     }
 
     public boolean canScheduleMessage() {
+        if (VkBridge.isEnabled()) return false;
         if (isQuickRepliesOrWelcomeMessagesMode()) return false;
         if (getMessagesController().isMonoForum(getDialogId())) {
             return false;

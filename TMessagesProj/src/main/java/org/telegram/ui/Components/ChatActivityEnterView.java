@@ -157,6 +157,7 @@ import org.telegram.messenger.utils.EphemeralMessagesHelper;
 import org.telegram.messenger.utils.tlutils.TLKeyboardHelper;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.SerializedData;
+import org.telegram.messenger.vk.VkBridge;
 import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.tgnet.tl.TL_account;
@@ -217,6 +218,7 @@ import org.telegram.ui.iv.RichHtml;
 import org.telegram.ui.iv.RichMessageConvert;
 
 import java.io.File;
+import java.nio.charset.StandardCharsets;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.util.ArrayList;
@@ -16270,11 +16272,35 @@ public class ChatActivityEnterView extends FrameLayout implements
         return didPressedBotButton(button, replyMessageObject, messageObject, null);
     }
 
+    private void openVkKeyboardLink(String url, Browser.Progress progress) {
+        if (Browser.urlMustNotHaveConfirmation(url)) {
+            Browser.openUrl(parentActivity, Uri.parse(url), true, true, progress);
+        } else {
+            AlertsCreator.showOpenUrlAlert(parentFragment, url, false, true, true, progress, resourcesProvider);
+        }
+    }
+
     public boolean didPressedBotButton(final TL_keyboard.KeyboardButtonProto button, final MessageObject replyMessageObject, final MessageObject messageObject, final Browser.Progress progress) {
         if (button == null || messageObject == null) {
             return false;
         }
         if (parentFragment != null && parentFragment.getChatMode() == ChatActivity.MODE_QUICK_REPLIES) return false;
+
+        if (VkBridge.isEnabled() && VkBridge.isVkDialog(dialog_id)) {
+            final TL_keyboard.TL_inlineButtonTypeCallback callback = TLKeyboardHelper.getType(button, TL_keyboard.TL_inlineButtonTypeCallback.class);
+            if (callback != null) {
+                String payload = callback.data == null ? null : new String(callback.data, StandardCharsets.UTF_8);
+                return VkBridge.pressKeyboardButton(currentAccount, dialog_id, button.getText(), payload);
+            }
+            final TL_keyboard.TL_buttonTypeSimpleWebView webView = TLKeyboardHelper.getType(button, TL_keyboard.TL_buttonTypeSimpleWebView.class);
+            if (webView != null && webView.url != null) {
+                if (webView.url.startsWith(VkBridge.VK_CALLBACK_URL_PREFIX)) {
+                    return VkBridge.pressKeyboardButton(currentAccount, dialog_id, button.getText(), webView.url.substring(VkBridge.VK_CALLBACK_URL_PREFIX.length()));
+                }
+                openVkKeyboardLink(webView.url, progress);
+                return true;
+            }
+        }
 
         final TL_keyboard.TL_inlineButtonTypeCopy buttonTypeCopy = TLKeyboardHelper.getType(button, TL_keyboard.TL_inlineButtonTypeCopy.class);
         final TL_keyboard.TL_inlineButtonTypeUserProfile buttonTypeUserProfile = TLKeyboardHelper.getType(button, TL_keyboard.TL_inlineButtonTypeUserProfile.class);

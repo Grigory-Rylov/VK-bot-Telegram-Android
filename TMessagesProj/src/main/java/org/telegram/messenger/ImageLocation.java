@@ -1,5 +1,6 @@
 package org.telegram.messenger;
 
+import org.telegram.messenger.vk.VkBridge;
 import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.Theme;
@@ -130,6 +131,16 @@ public class ImageLocation {
             imageLocation.photoSize = photoSize;
             return imageLocation;
         } else if (photoSize == null || photo == null) {
+            return null;
+        }
+        String vkUrl = VkBridge.mediaUrlForPhoto(photoSize, photo);
+        if (vkUrl != null) {
+            ImageLocation imageLocation = ImageLocation.getForPath(vkUrl);
+            imageLocation.photo = photo;
+            imageLocation.currentSize = photoSize.size;
+            return imageLocation;
+        }
+        if (VkBridge.isVkMediaLocation(photoSize.location)) {
             return null;
         }
         int dc_id;

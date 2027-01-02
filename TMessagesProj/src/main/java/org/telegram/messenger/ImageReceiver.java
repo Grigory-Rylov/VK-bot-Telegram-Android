@@ -35,6 +35,7 @@ import androidx.annotation.Keep;
 
 
 
+import org.telegram.messenger.vk.VkBridge;
 import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.Components.AnimatedEmojiDrawable;
@@ -429,6 +430,16 @@ public class ImageReceiver implements NotificationCenter.NotificationCenterDeleg
             parentObject = object;
         }
         setUseRoundForThumbDrawable(true);
+        if (object instanceof TLRPC.User) {
+            String vkAvatarUrl = VkBridge.avatarUrlForUser(((TLRPC.User) object).id);
+            if (vkAvatarUrl != null) {
+                ImageLocation vkLocation = ImageLocation.getForPath(vkAvatarUrl);
+                if (vkLocation != null) {
+                    setImage(vkLocation, big ? "100_100" : "50_50", avatarDrawable, null, parentObject, 0);
+                    return;
+                }
+            }
+        }
         BitmapDrawable strippedBitmap = null;
         boolean hasStripped = false;
         ImageLocation videoLocation = null;

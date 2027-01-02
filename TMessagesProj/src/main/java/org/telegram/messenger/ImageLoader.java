@@ -2300,7 +2300,7 @@ public class ImageLoader {
                 public void fileLoadProgressChanged(FileLoadOperation operation, final String location, long uploadedSize, long totalSize) {
                     fileProgresses.put(location, new long[]{uploadedSize, totalSize});
 
-                    if (!imageLoadingByUrlPframe.isEmpty() && operation.checkPrefixPreloadFinished()) {
+                    if (!imageLoadingByUrlPframe.isEmpty() && operation != null && operation.checkPrefixPreloadFinished()) {
                         imageLoadQueue.postRunnable(() -> {
                             CacheImage img = imageLoadingByUrlPframe.remove(location);
                             if (img == null) {
@@ -2349,8 +2349,10 @@ public class ImageLoader {
                         });
                     }
                     long currentTime = SystemClock.elapsedRealtime();
-                    if (operation.lastProgressUpdateTime == 0 || operation.lastProgressUpdateTime < currentTime - 500 || uploadedSize == 0) {
-                        operation.lastProgressUpdateTime = currentTime;
+                    if (operation == null || operation.lastProgressUpdateTime == 0 || operation.lastProgressUpdateTime < currentTime - 500 || uploadedSize == 0) {
+                        if (operation != null) {
+                            operation.lastProgressUpdateTime = currentTime;
+                        }
 
                         AndroidUtilities.runOnUIThread(() -> NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.fileLoadProgressChanged, location, uploadedSize, totalSize));
                     }

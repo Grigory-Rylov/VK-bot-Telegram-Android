@@ -91,6 +91,7 @@ import org.telegram.ui.Components.URLSpanUserMention;
 import org.telegram.ui.LaunchActivity;
 import org.telegram.ui.PremiumPreviewFragment;
 import org.telegram.messenger.utils.tlutils.AmountUtils;
+import org.telegram.messenger.vk.VkBridge;
 import org.telegram.ui.Stories.StoriesStorage;
 import org.telegram.ui.Wallet.WalletEngine2;
 import org.telegram.utils.code.highlight.CodeHighlighting;
@@ -8642,6 +8643,11 @@ public class MediaDataController extends BaseController {
     }
 
     public void loadBotKeyboard(MessagesStorage.TopicKey topicKey, boolean postNotificationIfNotFound) {
+        if (VkBridge.isEnabled() && VkBridge.isVkDialog(topicKey.dialogId)) {
+            TLRPC.Message vkKeyboard = VkBridge.botKeyboardMessage(topicKey.dialogId);
+            getNotificationCenter().postNotificationName(NotificationCenter.botKeyboardDidLoad, vkKeyboard, topicKey);
+            return;
+        }
         TLRPC.Message keyboard = botKeyboards.get(topicKey);
         if (keyboard != null) {
             getNotificationCenter().postNotificationName(NotificationCenter.botKeyboardDidLoad, keyboard, topicKey);

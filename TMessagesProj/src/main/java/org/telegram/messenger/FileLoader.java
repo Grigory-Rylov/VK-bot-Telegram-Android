@@ -11,6 +11,7 @@ package org.telegram.messenger;
 import android.text.TextUtils;
 import android.util.SparseArray;
 
+import org.telegram.messenger.vk.VkBridge;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
@@ -27,6 +28,7 @@ import java.util.HashMap;
 import java.util.LinkedList;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -216,6 +218,12 @@ public class FileLoader extends BaseController {
 
     private final ConcurrentHashMap<String, FileLoadOperation> loadOperationPaths = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, LoadOperationUIObject> loadOperationPathsUI = new ConcurrentHashMap<>(10, 1, 2);
+    private final ConcurrentHashMap<String, VkDocumentDownload> vkDocumentDownloads = new ConcurrentHashMap<>();
+
+    private static final class VkDocumentDownload {
+        final VkBridge.DownloadControl control = new VkBridge.DownloadControl();
+        final AtomicBoolean finished = new AtomicBoolean();
+    }
     private final HashMap<String, Long> uploadSizes = new HashMap<>();
 
     private final HashMap<String, Boolean> loadingVideos = new HashMap<>();
@@ -604,6 +612,10 @@ public class FileLoader extends BaseController {
         } else {
             fileName = name;
         }
+        if (document != null && VkBridge.isVkDocument(document) && vkDocumentDownloads.containsKey(fileName)) {
+            cancelVkDocumentDownload(fileName, true);
+            return;
+        }
         LoadOperationUIObject uiObject = loadOperationPathsUI.remove(fileName);
         Runnable runnable = uiObject != null ? uiObject.loadInternalRunnable : null;
         boolean removed = uiObject != null;
@@ -621,6 +633,110 @@ public class FileLoader extends BaseController {
             AndroidUtilities.runOnUIThread(() -> {
                 getNotificationCenter().postNotificationName(NotificationCenter.onDownloadingFilesChanged);
             });
+        }
+    }
+
+    private void cancelVkDocumentDownload(String fileName, boolean notifyUi) {
+        VkDocumentDownload task = vkDocumentDownloads.get(fileName);
+        if (task == null) {
+            return;
+        }
+        if (task.finished.compareAndSet(false, true)) {
+            vkDocumentDownloads.remove(fileName, task);
+            task.control.cancel();
+            loadOperationPathsUI.remove(fileName);
+            if (notifyUi && delegate != null) {
+                delegate.fileDidFailedLoad(fileName, 1);
+            }
+            if (notifyUi) {
+                AndroidUtilities.runOnUIThread(() -> {
+                    getNotificationCenter().postNotificationName(NotificationCenter.onDownloadingFilesChanged);
+                });
+            }
+        } else {
+            task.control.cancel();
+        }
+    }
+
+    private void startVkDocumentDownload(final TLRPC.Document document, final Object parentObject, final String fileName) {
+        File target = new File(getDirectory(MEDIA_DIR_DOCUMENT), fileName);
+        if (!TextUtils.isEmpty(document.localPath)) {
+            File existing = new File(document.localPath);
+            if (existing.exists() && existing.length() > 0) {
+                target = existing;
+            }
+        }
+        if (target.exists() && target.length() > 0) {
+            document.localPath = target.getAbsolutePath();
+            loadOperationPathsUI.remove(fileName);
+            if (parentObject instanceof MessageObject) {
+                ((MessageObject) parentObject).mediaExists = true;
+            }
+            if (delegate != null) {
+                delegate.fileDidLoaded(fileName, target, parentObject, MEDIA_DIR_DOCUMENT);
+            }
+            return;
+        }
+        final VkDocumentDownload task = new VkDocumentDownload();
+        if (vkDocumentDownloads.putIfAbsent(fileName, task) != null) {
+            return;
+        }
+        final File targetFile = target;
+        new Thread(() -> {
+            final long[] lastNotify = {0};
+            boolean ok = VkBridge.downloadDocument(document, targetFile, task.control, (loaded, total) -> {
+                long now = System.currentTimeMillis();
+                if (loaded == total || lastNotify[0] == 0 || now - lastNotify[0] >= 200) {
+                    lastNotify[0] = now;
+                    if (delegate != null) {
+                        delegate.fileLoadProgressChanged(null, fileName, loaded, total);
+                    }
+                }
+            });
+            if (!task.finished.compareAndSet(false, true)) {
+                return;
+            }
+            vkDocumentDownloads.remove(fileName, task);
+            loadOperationPathsUI.remove(fileName);
+            if (task.control.isCancelled() || !ok) {
+                if (delegate != null) {
+                    delegate.fileDidFailedLoad(fileName, task.control.isCancelled() ? 1 : 0);
+                }
+                return;
+            }
+            document.localPath = targetFile.getAbsolutePath();
+            if (document.size <= 0 && targetFile.length() > 0) {
+                document.size = targetFile.length();
+            }
+            filePathDatabase.putPath(document.id, document.dc_id, MEDIA_DIR_DOCUMENT, 0, targetFile.getAbsolutePath());
+            if (parentObject instanceof MessageObject) {
+                MessageObject messageObject = (MessageObject) parentObject;
+                messageObject.mediaExists = true;
+                if (messageObject.putInDownloadsStore) {
+                    getDownloadController().onDownloadComplete(messageObject);
+                }
+            }
+            if (delegate != null) {
+                delegate.fileDidLoaded(fileName, targetFile, parentObject, MEDIA_DIR_DOCUMENT);
+            }
+        }, "vk-doc-download").start();
+    }
+
+    /** Marks a VK document as downloaded after an external downloader saved it. */
+    public void finishVkDocumentDownload(final TLRPC.Document document, final Object parentObject, final File file) {
+        String fileName = getAttachFileName(document);
+        cancelVkDocumentDownload(fileName, false);
+        loadOperationPathsUI.remove(fileName);
+        document.localPath = file.getAbsolutePath();
+        if (document.size <= 0 && file.length() > 0) {
+            document.size = file.length();
+        }
+        filePathDatabase.putPath(document.id, document.dc_id, MEDIA_DIR_DOCUMENT, 0, file.getAbsolutePath());
+        if (parentObject instanceof MessageObject) {
+            ((MessageObject) parentObject).mediaExists = true;
+        }
+        if (delegate != null) {
+            delegate.fileDidLoaded(fileName, file, parentObject, MEDIA_DIR_DOCUMENT);
         }
     }
 
@@ -845,6 +961,11 @@ public class FileLoader extends BaseController {
 
         if (document != null && parentObject instanceof MessageObject && ((MessageObject) parentObject).putInDownloadsStore && !((MessageObject) parentObject).isAnyKindOfSticker()) {
             getDownloadController().startDownloadFile(document, (MessageObject) parentObject);
+        }
+
+        if (document != null && VkBridge.isVkDocument(document)) {
+            startVkDocumentDownload(document, parentObject, fileName);
+            return null;
         }
 
         final String finalFileName = fileName;
